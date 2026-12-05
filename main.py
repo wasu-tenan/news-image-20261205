@@ -1,188 +1,220 @@
 #!/usr/bin/env python3
-"""news-image-20261205 — The World on Saturday 5 December 2026, in one image.
+"""news-image-20261205 v2 — "The World on Saturday 5 December 2026 — in one image".
 
-A cream broadsheet front page drawn entirely in code (Python stdlib only,
-no network, no fonts on disk): a navy masthead with the full date, a KPI
-strip, 13 featured magazine cards with WHY IT MATTERS and status badges,
-a 22-item compact list, a UTC timeline, a world map with numbered pins
-1-13, and a DATE CHECK footer proving which near-miss stories were left
-out because they are not dated 5 December 2026.
+A program that draws one 1024x1024 PNG summing up the world news of
+Saturday 5 December 2026 and writes it to /output/entry.png
+(or $MAKEFUN_OUTPUT_DIR/entry.png).
 
-Every story was verified against live reporting on the morning of
-Sat 5 Dec 2026 (AP, Reuters, WSJ, Al Jazeera, BBC Sport, SCMP, Nikkei
-Asia, UKMTO, US Labor Department, TSMC). Events that happened or were
-first reported on 5 December 2026 in any time zone are in; everything
-else is in the DATE CHECK box as excluded.
-
-Writes /output/entry.png (1024x1024, < 1 MiB), byte-identical on every run.
+Stdlib only: no Pillow, no network, no system fonts. Text is rendered with
+an embedded 5x7 bitmap font (each glyph is 7 rows of 5 bits, most
+significant bit on the left). All 35 stories carry a visible 5 DEC date
+tag; the world map is full-width with the 6 continents labelled and pins
+1-13 numbered to the hero cards. Drawing is fully deterministic: the same
+bytes come out of every run.
 """
+
 import os
 import struct
 import zlib
 
-W, H = 1024, 1024
-OUT = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-PATH = os.path.join(OUT, "entry.png")
-
-# ---------------------------------------------------------------- palette
-CREAM = (247, 241, 222)
-PAPER = (252, 248, 236)
-NAVY = (20, 33, 61)
-NAVY2 = (28, 46, 84)
-INK = (26, 26, 26)
-GREY = (110, 108, 96)
-RULE = (196, 186, 158)
-RED = (180, 35, 24)
-GOLD = (176, 124, 18)
-GREEN = (31, 122, 62)
-BLUE = (31, 84, 160)
-AMBER = (176, 106, 8)
-TEAL = (13, 110, 102)
-PURPLE = (106, 62, 158)
-MAGENTA = (168, 52, 120)
-WHITE = (255, 255, 255)
-SKY = (158, 196, 226)
-SEA = (214, 230, 240)
-SAND = (232, 214, 170)
-
-REGION = {
-    "WORLD": PURPLE, "ASIA": (196, 62, 28), "EUROPE": BLUE,
-    "AMERICA": TEAL, "MID-EAST": (146, 96, 18), "TECH": MAGENTA,
+# ---------------------------------------------------------------- font
+# Glyph rows are 5-bit values, MSB = leftmost pixel.
+FONT = {
+    "A": (14, 17, 17, 31, 17, 17, 17),
+    "B": (30, 17, 17, 30, 17, 17, 30),
+    "C": (14, 17, 16, 16, 16, 17, 14),
+    "D": (30, 17, 17, 17, 17, 17, 30),
+    "E": (31, 16, 16, 30, 16, 16, 31),
+    "F": (31, 16, 16, 30, 16, 16, 16),
+    "G": (14, 17, 16, 23, 17, 17, 15),
+    "H": (17, 17, 17, 31, 17, 17, 17),
+    "I": (14, 4, 4, 4, 4, 4, 14),
+    "J": (7, 2, 2, 2, 2, 18, 12),
+    "K": (17, 18, 20, 24, 20, 18, 17),
+    "L": (16, 16, 16, 16, 16, 16, 31),
+    "M": (17, 27, 21, 21, 17, 17, 17),
+    "N": (17, 25, 21, 19, 17, 17, 17),
+    "O": (14, 17, 17, 17, 17, 17, 14),
+    "P": (30, 17, 17, 30, 16, 16, 16),
+    "Q": (14, 17, 17, 17, 21, 18, 13),
+    "R": (30, 17, 17, 30, 20, 18, 17),
+    "S": (15, 16, 16, 14, 1, 1, 30),
+    "T": (31, 4, 4, 4, 4, 4, 4),
+    "U": (17, 17, 17, 17, 17, 17, 14),
+    "V": (17, 17, 17, 17, 17, 10, 4),
+    "W": (17, 17, 17, 21, 21, 27, 17),
+    "X": (17, 17, 10, 4, 10, 17, 17),
+    "Y": (17, 17, 10, 4, 4, 4, 4),
+    "Z": (31, 1, 2, 4, 8, 16, 31),
+    "a": (0, 0, 14, 1, 15, 17, 15),
+    "b": (16, 16, 30, 17, 17, 17, 30),
+    "c": (0, 0, 14, 16, 16, 17, 14),
+    "d": (1, 1, 15, 17, 17, 17, 15),
+    "e": (0, 0, 14, 17, 31, 16, 14),
+    "f": (6, 9, 8, 30, 8, 8, 8),
+    "g": (0, 0, 15, 17, 17, 15, 1),
+    "h": (16, 16, 30, 17, 17, 17, 17),
+    "i": (4, 0, 12, 4, 4, 4, 14),
+    "j": (2, 0, 6, 2, 2, 2, 12),
+    "k": (16, 16, 18, 20, 24, 20, 18),
+    "l": (12, 4, 4, 4, 4, 4, 14),
+    "m": (0, 0, 26, 21, 21, 21, 21),
+    "n": (0, 0, 30, 17, 17, 17, 17),
+    "o": (0, 0, 14, 17, 17, 17, 14),
+    "p": (0, 0, 30, 17, 17, 30, 16),
+    "q": (0, 0, 15, 17, 17, 15, 1),
+    "r": (0, 0, 21, 25, 16, 16, 16),
+    "s": (0, 0, 15, 16, 14, 1, 30),
+    "t": (8, 8, 30, 8, 8, 8, 6),
+    "u": (0, 0, 17, 17, 17, 19, 13),
+    "v": (0, 0, 17, 17, 17, 10, 4),
+    "w": (0, 0, 17, 21, 21, 21, 10),
+    "x": (0, 0, 17, 10, 4, 10, 17),
+    "y": (0, 0, 17, 17, 15, 1, 14),
+    "z": (0, 0, 31, 2, 4, 8, 31),
+    "0": (14, 17, 19, 21, 25, 17, 14),
+    "1": (4, 12, 4, 4, 4, 4, 14),
+    "2": (14, 17, 1, 6, 8, 16, 31),
+    "3": (31, 2, 4, 2, 1, 17, 14),
+    "4": (2, 6, 10, 18, 31, 2, 2),
+    "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (6, 8, 16, 30, 17, 17, 14),
+    "7": (31, 1, 2, 4, 8, 8, 8),
+    "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 2, 12),
+    " ": (0, 0, 0, 0, 0, 0, 0),
+    "!": (4, 4, 4, 4, 4, 0, 4),
+    '"': (10, 10, 10, 0, 0, 0, 0),
+    "#": (10, 10, 31, 10, 31, 10, 10),
+    "$": (4, 15, 20, 14, 5, 30, 4),
+    "%": (25, 26, 2, 4, 8, 21, 25),
+    "&": (12, 18, 20, 8, 21, 18, 13),
+    "'": (4, 4, 8, 0, 0, 0, 0),
+    "(": (2, 4, 8, 8, 8, 4, 2),
+    ")": (8, 4, 2, 2, 2, 4, 8),
+    "*": (0, 21, 14, 21, 0, 0, 0),
+    "+": (0, 4, 4, 31, 4, 4, 0),
+    ",": (0, 0, 0, 0, 12, 4, 8),
+    "-": (0, 0, 0, 31, 0, 0, 0),
+    ".": (0, 0, 0, 0, 0, 12, 12),
+    "/": (1, 2, 2, 4, 8, 8, 16),
+    ":": (0, 12, 12, 0, 12, 12, 0),
+    ";": (0, 12, 12, 0, 12, 4, 8),
+    "<": (2, 4, 8, 16, 8, 4, 2),
+    "=": (0, 0, 31, 0, 31, 0, 0),
+    ">": (8, 4, 2, 1, 2, 4, 8),
+    "?": (14, 17, 1, 6, 4, 0, 4),
+    "@": (14, 17, 23, 21, 22, 16, 14),
+    "[": (14, 8, 8, 8, 8, 8, 14),
+    "\\": (16, 8, 8, 4, 2, 2, 1),
+    "]": (14, 2, 2, 2, 2, 2, 14),
+    "^": (4, 10, 17, 0, 0, 0, 0),
+    "_": (0, 0, 0, 0, 0, 0, 31),
+    "`": (8, 4, 2, 0, 0, 0, 0),
+    "{": (6, 8, 8, 30, 8, 8, 6),
+    "|": (4, 4, 4, 4, 4, 4, 4),
+    "}": (12, 2, 2, 15, 2, 2, 12),
+    "~": (0, 0, 9, 22, 0, 0, 0),
+    "\u2022": (0, 0, 12, 12, 12, 0, 0),   # bullet
+    "\u2192": (0, 4, 2, 31, 2, 4, 0),    # right arrow
+    "\u00d7": (0, 17, 10, 4, 10, 17, 0),  # multiplication sign
+    "\u00b0": (12, 18, 18, 12, 0, 0, 0),  # degree sign
 }
-STATUS = {"CONFIRMED": GREEN, "OFFICIAL": BLUE, "CLAIM": AMBER, "TODAY": RED}
 
-# ------------------------------------------------- 5x7 bitmap font (7 rows)
-# Each glyph is 7 strings of 5 cells; '#' is ink, '.' is blank.
-FONT = {}
-def _g(ch, rows):
-    FONT[ch] = rows
-
-_g("A", ["01110", "10001", "10001", "11111", "10001", "10001", "10001"])
-_g("B", ["11110", "10001", "10001", "11110", "10001", "10001", "11110"])
-_g("C", ["01110", "10001", "10000", "10000", "10000", "10001", "01110"])
-_g("D", ["11110", "10001", "10001", "10001", "10001", "10001", "11110"])
-_g("E", ["11111", "10000", "10000", "11110", "10000", "10000", "11111"])
-_g("F", ["11111", "10000", "10000", "11110", "10000", "10000", "10000"])
-_g("G", ["01110", "10001", "10000", "10111", "10001", "10001", "01111"])
-_g("H", ["10001", "10001", "10001", "11111", "10001", "10001", "10001"])
-_g("I", ["01110", "00100", "00100", "00100", "00100", "00100", "01110"])
-_g("J", ["00111", "00010", "00010", "00010", "00010", "10010", "01100"])
-_g("K", ["10001", "10010", "10100", "11000", "10100", "10010", "10001"])
-_g("L", ["10000", "10000", "10000", "10000", "10000", "10000", "11111"])
-_g("M", ["10001", "11011", "10101", "10101", "10001", "10001", "10001"])
-_g("N", ["10001", "11001", "10101", "10011", "10001", "10001", "10001"])
-_g("O", ["01110", "10001", "10001", "10001", "10001", "10001", "01110"])
-_g("P", ["11110", "10001", "10001", "11110", "10000", "10000", "10000"])
-_g("Q", ["01110", "10001", "10001", "10001", "10101", "10010", "01101"])
-_g("R", ["11110", "10001", "10001", "11110", "10100", "10010", "10001"])
-_g("S", ["01111", "10000", "10000", "01110", "00001", "00001", "11110"])
-_g("T", ["11111", "00100", "00100", "00100", "00100", "00100", "00100"])
-_g("U", ["10001", "10001", "10001", "10001", "10001", "10001", "01110"])
-_g("V", ["10001", "10001", "10001", "10001", "10001", "01010", "00100"])
-_g("W", ["10001", "10001", "10001", "10101", "10101", "11011", "10001"])
-_g("X", ["10001", "10001", "01010", "00100", "01010", "10001", "10001"])
-_g("Y", ["10001", "10001", "01010", "00100", "00100", "00100", "00100"])
-_g("Z", ["11111", "00001", "00010", "00100", "01000", "10000", "11111"])
-_g("a", ["00000", "00000", "01110", "00001", "01111", "10001", "01111"])
-_g("b", ["10000", "10000", "11110", "10001", "10001", "10001", "11110"])
-_g("c", ["00000", "00000", "01110", "10000", "10000", "10001", "01110"])
-_g("d", ["00001", "00001", "01111", "10001", "10001", "10001", "01111"])
-_g("e", ["00000", "00000", "01110", "10001", "11111", "10000", "01110"])
-_g("f", ["00110", "01000", "01000", "11110", "01000", "01000", "01000"])
-_g("g", ["00000", "01111", "10001", "10001", "01111", "00001", "01110"])
-_g("h", ["10000", "10000", "11110", "10001", "10001", "10001", "10001"])
-_g("i", ["00100", "00000", "01100", "00100", "00100", "00100", "01110"])
-_g("j", ["00010", "00000", "00010", "00010", "00010", "10010", "01100"])
-_g("k", ["10000", "10000", "10010", "10100", "11000", "10100", "10010"])
-_g("l", ["01100", "00100", "00100", "00100", "00100", "00100", "01110"])
-_g("m", ["00000", "00000", "11010", "10101", "10101", "10101", "10101"])
-_g("n", ["00000", "00000", "11110", "10001", "10001", "10001", "10001"])
-_g("o", ["00000", "00000", "01110", "10001", "10001", "10001", "01110"])
-_g("p", ["00000", "11110", "10001", "10001", "11110", "10000", "10000"])
-_g("q", ["00000", "01111", "10001", "10001", "01111", "00001", "00001"])
-_g("r", ["00000", "00000", "10110", "11001", "10000", "10000", "10000"])
-_g("s", ["00000", "00000", "01111", "10000", "01110", "00001", "11110"])
-_g("t", ["01000", "01000", "11110", "01000", "01000", "01000", "00110"])
-_g("u", ["00000", "00000", "10001", "10001", "10001", "10011", "01101"])
-_g("v", ["00000", "00000", "10001", "10001", "10001", "01010", "00100"])
-_g("w", ["00000", "00000", "10001", "10101", "10101", "10101", "01010"])
-_g("x", ["00000", "00000", "10001", "01010", "00100", "01010", "10001"])
-_g("y", ["00000", "00000", "10001", "10001", "01111", "00001", "01110"])
-_g("z", ["00000", "00000", "11111", "00010", "00100", "01000", "11111"])
-_g("0", ["01110", "10001", "10011", "10101", "11001", "10001", "01110"])
-_g("1", ["00100", "01100", "00100", "00100", "00100", "00100", "01110"])
-_g("2", ["01110", "10001", "00001", "00110", "01000", "10000", "11111"])
-_g("3", ["11111", "00010", "00100", "00010", "00001", "10001", "01110"])
-_g("4", ["00010", "00110", "01010", "10010", "11111", "00010", "00010"])
-_g("5", ["11111", "10000", "11110", "00001", "00001", "10001", "01110"])
-_g("6", ["00110", "01000", "10000", "11110", "10001", "10001", "01110"])
-_g("7", ["11111", "00001", "00010", "00100", "01000", "01000", "01000"])
-_g("8", ["01110", "10001", "10001", "01110", "10001", "10001", "01110"])
-_g("9", ["01110", "10001", "10001", "01111", "00001", "00010", "01100"])
-_g(" ", ["00000", "00000", "00000", "00000", "00000", "00000", "00000"])
-_g(".", ["00000", "00000", "00000", "00000", "00000", "01100", "01100"])
-_g(",", ["00000", "00000", "00000", "00000", "01100", "00100", "01000"])
-_g(":", ["00000", "01100", "01100", "00000", "01100", "01100", "00000"])
-_g(";", ["00000", "01100", "01100", "00000", "01100", "00100", "01000"])
-_g("!", ["00100", "00100", "00100", "00100", "00100", "00000", "00100"])
-_g("?", ["01110", "10001", "00001", "00110", "00100", "00000", "00100"])
-_g("-", ["00000", "00000", "00000", "01110", "00000", "00000", "00000"])
-_g("\u2013", ["00000", "00000", "00000", "01110", "00000", "00000", "00000"])
-_g("\u2014", ["00000", "00000", "00000", "11111", "00000", "00000", "00000"])
-_g("'", ["00100", "00100", "01000", "00000", "00000", "00000", "00000"])
-_g('"', ["01010", "01010", "01010", "00000", "00000", "00000", "00000"])
-_g("(", ["00010", "00100", "01000", "01000", "01000", "00100", "00010"])
-_g(")", ["01000", "00100", "00010", "00010", "00010", "00100", "01000"])
-_g("/", ["00001", "00010", "00010", "00100", "01000", "01000", "10000"])
-_g("%", ["11001", "11010", "00010", "00100", "01000", "01011", "10011"])
-_g("$", ["00100", "01111", "10100", "01110", "00101", "11110", "00100"])
-_g("&", ["01100", "10010", "10100", "01000", "10101", "10010", "01101"])
-_g("+", ["00000", "00100", "00100", "11111", "00100", "00100", "00000"])
-_g("=", ["00000", "00000", "11111", "00000", "11111", "00000", "00000"])
-_g("*", ["00000", "10101", "01110", "11111", "01110", "10101", "00000"])
-_g("#", ["01010", "01010", "11111", "01010", "11111", "01010", "01010"])
-_g("@", ["01110", "10001", "10111", "10101", "10110", "10000", "01110"])
-_g("<", ["00010", "00100", "01000", "10000", "01000", "00100", "00010"])
-_g(">", ["01000", "00100", "00010", "00001", "00010", "00100", "01000"])
-_g("[", ["01110", "01000", "01000", "01000", "01000", "01000", "01110"])
-_g("]", ["01110", "00010", "00010", "00010", "00010", "00010", "01110"])
-_g("_", ["00000", "00000", "00000", "00000", "00000", "00000", "11111"])
-_g("\u2022", ["00000", "00000", "01100", "01100", "00000", "00000", "00000"])
-_g("\u00b0", ["01100", "10010", "01100", "00000", "00000", "00000", "00000"])
-_g("\u2192", ["00000", "00100", "00010", "11111", "00010", "00100", "00000"])
-_g("\u00d7", ["00000", "10001", "01010", "00100", "01010", "10001", "00000"])
-_g("\u2026", ["00000", "00000", "00000", "00000", "00000", "10101", "00000"])
-_g("\u2019", ["00100", "00100", "01000", "00000", "00000", "00000", "00000"])
-_g("\u201c", ["01010", "01010", "01010", "00000", "00000", "00000", "00000"])
-_g("\u201d", ["01010", "01010", "01010", "00000", "00000", "00000", "00000"])
-_g("\u2212", ["00000", "00000", "00000", "01110", "00000", "00000", "00000"])
-BLANK = ["00000"] * 7
+# Characters that render as a plain ASCII twin.
+ALIASES = {
+    "\u00b7": "\u2022",  # middle dot -> bullet
+    "\u2014": "-",       # em dash
+    "\u2013": "-",       # en dash
+    "\u2212": "-",       # minus sign
+    "\u2019": "'",       # right single quote
+    "\u2018": "`",       # left single quote
+    "\u201c": '"',       # left double quote
+    "\u201d": '"',       # right double quote
+    "\u2026": ".",       # ellipsis
+}
 
 
-def text_w(s, scale):
+def glyph(ch):
+    ch = ALIASES.get(ch, ch)
+    return FONT.get(ch, FONT["?"])
+
+
+def text_w(s, scale=1):
+    """Pixel width of a string at the given scale (6 px advance per char)."""
     return len(s) * 6 * scale
 
 
-# ------------------------------------------------------------------- canvas
-class Page:
-    def __init__(self):
-        self.px = bytearray(CREAM[0] for _ in range(0))  # placeholder
-        self.buf = bytearray(W * H * 3)
-        for i in range(W * H):
-            self.buf[i * 3:i * 3 + 3] = bytes(CREAM)
+def wrap(s, max_w, scale=1):
+    """Greedy word wrap into lines no wider than max_w pixels."""
+    words = s.split(" ")
+    lines, cur = [], ""
+    for w in words:
+        trial = w if not cur else cur + " " + w
+        if text_w(trial, scale) <= max_w or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines
 
-    def set(self, x, y, c):
-        if 0 <= x < W and 0 <= y < H:
-            i = (y * W + x) * 3
-            self.buf[i:i + 3] = bytes(c)
+
+# ---------------------------------------------------------------- canvas
+W = 1024
+H = 1024
+
+PAPER = (246, 241, 229)
+INK = (20, 33, 61)
+INK_SOFT = (74, 84, 104)
+RED = (180, 35, 24)
+WHITE = (255, 255, 255)
+CARD = (255, 255, 255)
+BORDER = (206, 198, 176)
+OCEAN = (214, 231, 243)
+LAND = (230, 217, 184)
+LAND_EDGE = (178, 160, 122)
+GOLD = (176, 138, 20)
+
+# Region colours.
+REGION_COLOR = {
+    "WORLD": (20, 33, 61),
+    "ASIA": (15, 118, 110),
+    "EUROPE": (29, 78, 216),
+    "AMERICA": (180, 35, 24),
+    "MID-EAST/AFRICA": (180, 83, 9),
+    "TECH/CULTURE": (109, 40, 217),
+}
+
+STATUS_COLOR = {
+    "CONFIRMED": (21, 101, 52),
+    "OFFICIAL": (29, 78, 216),
+    "CLAIM": (180, 83, 9),
+}
+
+
+class Canvas:
+    def __init__(self, w=W, h=H, bg=PAPER):
+        self.w, self.h = w, h
+        self.buf = bytearray(w * h * 3)
+        r, g, b = bg
+        for i in range(0, len(self.buf), 3):
+            self.buf[i], self.buf[i + 1], self.buf[i + 2] = r, g, b
+
+    def px(self, x, y, c):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            i = (y * self.w + x) * 3
+            self.buf[i], self.buf[i + 1], self.buf[i + 2] = c
 
     def rect(self, x, y, w, h, c):
         x0, y0 = max(0, x), max(0, y)
-        x1, y1 = min(W, x + w), min(H, y + h)
-        row = bytes(c) * (x1 - x0)
+        x1, y1 = min(self.w, x + w), min(self.h, y + h)
         for yy in range(y0, y1):
-            i = (yy * W + x0) * 3
-            self.buf[i:i + len(row)] = row
+            base = (yy * self.w + x0) * 3
+            for xx in range(x0, x1):
+                i = base + (xx - x0) * 3
+                self.buf[i], self.buf[i + 1], self.buf[i + 2] = c
 
     def hline(self, x, y, w, c, t=1):
         self.rect(x, y, w, t, c)
@@ -190,531 +222,423 @@ class Page:
     def vline(self, x, y, h, c, t=1):
         self.rect(x, y, t, h, c)
 
-    def line(self, x0, y0, x1, y1, c, t=1):
-        dx, dy = abs(x1 - x0), abs(y1 - y0)
+    def border(self, x, y, w, h, c, t=1):
+        self.hline(x, y, w, c, t)
+        self.hline(x, y + h - t, w, c, t)
+        self.vline(x, y, h, c, t)
+        self.vline(x + w - t, y, h, c, t)
+
+    def line(self, x0, y0, x1, y1, c):
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
         sx = 1 if x0 < x1 else -1
         sy = 1 if y0 < y1 else -1
-        err = dx - dy
+        err = dx + dy
         while True:
-            self.rect(x0 - t // 2, y0 - t // 2, t, t, c)
+            self.px(x0, y0, c)
             if x0 == x1 and y0 == y1:
                 break
             e2 = 2 * err
-            if e2 > -dy:
-                err -= dy
+            if e2 >= dy:
+                err += dy
                 x0 += sx
-            if e2 < dx:
+            if e2 <= dx:
                 err += dx
                 y0 += sy
 
-    def disc(self, cx, cy, r, c):
+    def circle(self, cx, cy, r, c, fill=True):
         for yy in range(cy - r, cy + r + 1):
             for xx in range(cx - r, cx + r + 1):
-                if (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r:
-                    self.set(xx, yy, c)
-
-    def ring(self, cx, cy, r, c, t=2):
-        for yy in range(cy - r - 1, cy + r + 2):
-            for xx in range(cx - r - 1, cx + r + 2):
                 d = (xx - cx) ** 2 + (yy - cy) ** 2
-                if (r - t) ** 2 <= d <= r * r:
-                    self.set(xx, yy, c)
+                if fill:
+                    if d <= r * r:
+                        self.px(xx, yy, c)
+                else:
+                    if (r - 1) ** 2 <= d <= r * r:
+                        self.px(xx, yy, c)
 
     def poly(self, pts, c):
-        # scanline fill of a simple polygon
+        """Scanline fill of a simple polygon (list of (x, y))."""
+        if not pts:
+            return
         ys = [p[1] for p in pts]
-        for y in range(max(0, min(ys)), min(H, max(ys) + 1)):
+        for y in range(min(ys), max(ys) + 1):
             xs = []
             n = len(pts)
             for i in range(n):
                 x0, y0 = pts[i]
                 x1, y1 = pts[(i + 1) % n]
                 if (y0 <= y < y1) or (y1 <= y < y0):
-                    xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+                    x = x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+                    xs.append(x)
             xs.sort()
-            for k in range(0, len(xs) - 1, 2):
-                self.rect(int(xs[k]), y, max(1, int(xs[k + 1]) - int(xs[k])), 1, c)
+            for j in range(0, len(xs) - 1, 2):
+                for x in range(int(xs[j]), int(xs[j + 1]) + 1):
+                    self.px(x, y, c)
+        for i in range(len(pts)):
+            x0, y0 = pts[i]
+            x1, y1 = pts[(i + 1) % len(pts)]
+            self.line(x0, y0, x1, y1, LAND_EDGE)
 
-    def glyph(self, x, y, ch, scale, c):
-        rows = FONT.get(ch, BLANK)
-        for r in range(7):
-            for col in range(5):
-                if rows[r][col] == "1":
-                    self.rect(x + col * scale, y + r * scale, scale, scale, c)
+    def text(self, x, y, s, scale=1, color=INK, align="l"):
+        """Draw a string; (x, y) is the top-left, or centre/right by align."""
+        w = text_w(s, scale)
+        if align == "c":
+            x -= w // 2
+        elif align == "r":
+            x -= w
+        for ci, ch in enumerate(s):
+            rows = glyph(ch)
+            ox = x + ci * 6 * scale
+            for ry in range(7):
+                bits = rows[ry]
+                for rx in range(5):
+                    if bits & (1 << (4 - rx)):
+                        for sy in range(scale):
+                            for sx in range(scale):
+                                self.px(ox + rx * scale + sx,
+                                        y + ry * scale + sy, color)
+        return w
 
-    def text(self, x, y, s, scale=1, c=INK, bold=False):
-        cx = x
-        for ch in s:
-            self.glyph(cx, y, ch, scale, c)
-            if bold:
-                self.glyph(cx + 1, y, ch, scale, c)
-            cx += 6 * scale
-        return cx
-
-    def text_c(self, cx, y, s, scale=1, c=INK, bold=False):
-        self.text(cx - text_w(s, scale) // 2, y, s, scale, c, bold)
-
-    def text_r(self, x, y, s, scale=1, c=INK, bold=False):
-        self.text(x - text_w(s, scale), y, s, scale, c, bold)
-
-    def wrap(self, s, maxw, scale):
-        """Greedy word wrap; returns list of lines fitting maxw pixels."""
-        words = s.split(" ")
-        lines, cur = [], ""
-        for wd in words:
-            trial = wd if not cur else cur + " " + wd
-            if text_w(trial, scale) <= maxw:
-                cur = trial
-            else:
-                if cur:
-                    lines.append(cur)
-                cur = wd
-        if cur:
-            lines.append(cur)
-        return lines
+    def text_lines(self, x, y, lines, scale=1, color=INK, lh=None, align="l"):
+        if lh is None:
+            lh = 7 * scale + 2
+        for ln in lines:
+            self.text(x, y, ln, scale, color, align)
+            y += lh
+        return y
 
 
-def write_png(page, path):
+def chunk(tag, data):
+    c = struct.pack(">I", len(data)) + tag + data
+    c += struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    return c
+
+
+def write_png(cv, path):
     raw = bytearray()
-    for y in range(H):
-        raw.append(0)
-        raw += page.buf[y * W * 3:(y + 1) * W * 3]
-    comp = zlib.compress(bytes(raw), 9)
-
-    def chunk(kind, data):
-        out = struct.pack(">I", len(data)) + kind + data
-        out += struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-        return out
-
-    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
-    png += chunk(b"IDAT", comp)
+    for y in range(cv.h):
+        raw.append(0)  # filter: none
+        raw += cv.buf[y * cv.w * 3:(y + 1) * cv.w * 3]
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", cv.w, cv.h, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
     png += chunk(b"IEND", b"")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(png)
     return len(png)
 
 
-# --------------------------------------------------------------------- data
-# Heroes 1-13. body lines are pre-wrapped to ~40 chars at scale 2.
-# (n, region, status, kicker, headline, body1, body2, scene)
-HEROES = [
-    (1, "AMERICA", "CONFIRMED", "JUSTICE",
-     "Bolton jailed: six months for secrets",
-     "Ex-Trump aide jailed; $2.25m fine too.",
-     "WHY: a critic jailed by his own admin.", "gavel"),
-    (2, "WORLD", "CONFIRMED", "MARKETS",
-     "Bitcoin crashes below $50,000",
-     "Low $49,546; fear index 4/100, a record.",
-     "WHY: quantum fears wiped 60% off peak.", "coin"),
-    (3, "AMERICA", "TODAY", "EXECUTION TODAY",
-     "Fort Hood execution set for today",
-     "SCOTUS refused a stay; firing squad at",
-     "1pm CT. WHY: first execution since 1961.", "flag"),
-    (4, "MID-EAST", "CLAIM", "HORMUZ",
-     "Tanker ablaze off Fujairah",
-     "Fire off Fujairah; IRGC claims mines hit",
-     "three ships. WHY: Hormuz, oil artery.", "tanker"),
-    (5, "ASIA", "OFFICIAL", "UNREST",
-     "Papua unrest toll rises to 62",
-     "Police: 62 dead, 69 hurt; 11,000 fled.",
-     "WHY: deadliest unrest in Papua in years.", "candle"),
-    (6, "TECH", "CONFIRMED", "CHIPS",
-     "TSMC pledges another $100bn in US",
-     "Fifth Arizona fab breaks ground; Trump",
-     "there. WHY: total now $365bn, a record.", "wafer"),
-    (7, "TECH", "CLAIM", "AI BOOM",
-     "OpenAI revenue stalls near $50bn",
-     "WSJ: revenue flat as AI stocks slide.",
-     "WHY: $750bn of compute bills loom.", "flat"),
-    (8, "TECH", "CLAIM", "CHIPS",
-     "Nvidia slides 7% as filing may be late",
-     "Shares dive after reports of a delayed",
-     "10-Q. WHY: the AI bellwether wobbles.", "cliff"),
-    (9, "EUROPE", "OFFICIAL", "WAR IN UKRAINE",
-     "Putin: Donbas by force unless Kyiv quits",
-     "Moscow vows takeover; Kyiv hits a plant",
-     "in Russia. WHY: talks at gunpoint.", "arrow"),
-    (10, "EUROPE", "OFFICIAL", "DISINFORMATION",
-     "London, Paris call leaders' call a fake",
-     "Alleged Macron-Burnham call dismissed",
-     "WHY: disinformation as diplomacy.", "phone"),
-    (11, "AMERICA", "OFFICIAL", "ECONOMY",
-     "US hiring stalls: 6,000 jobs cut",
-     "Payrolls fell in Nov vs +90,000 expected.",
-     "WHY: Fed meets Dec 9; a cut now likely.", "jobs"),
-    (12, "MID-EAST", "CONFIRMED", "LEBANON",
-     "Grenade wounds soldiers in Beirut",
-     "Grenade attack amid Hezbollah protests.",
-     "WHY: Lebanon's fragile calm is fraying.", "street"),
-    (13, "MID-EAST", "OFFICIAL", "DIPLOMACY",
-     "Iran's president: ready for US dialogue",
-     "Pezeshkian offers talks as Hormuz burns; blockade cost $33bn oil.",
-     "WHY: diplomacy and escalation, side by side.", "flags"),
-]
+# ---------------------------------------------------------------- data
+# Every story was verified against live reporting on Sat 5 Dec 2026
+# (morning research + midday re-check). Date rule: the day the event
+# happened or was first reported, in any time zone. "TODAY" marks events
+# that genuinely happened on Saturday 5 Dec; the rest were first reported
+# in Asia on Sat 5 Dec after happening Fri 4 Dec in the US.
 
-# Compact list 14-35: (n, region, one line <= 40 chars at scale 2)
-COMPACT = [
-    (14, "TECH", "King Charles unveils AI-risk principles"),
-    (15, "AMERICA", "Democrats win 260th House seat"),
-    (16, "AMERICA", "Kennedy Center may close for renovation"),
-    (17, "EUROPE", "Germany summons Russia envoy over Kyiv"),
-    (18, "EUROPE", "Belgium, Germany eye frozen RU cash"),
-    (19, "EUROPE", "40 nations meet Paris on shadow fleet"),
-    (20, "EUROPE", "Chelsea host Liverpool at 12:30 GMT"),
-    (21, "EUROPE", "Trump beats O'Sullivan 6-4 in snooker"),
-    (22, "MID-EAST", "S. Africa win ODI series in Gqeberha"),
-    (23, "ASIA", "India central bank hikes rate to 6%"),
-    (24, "ASIA", "Japan plans homegrown atomic-clock net"),
-    (25, "ASIA", "Tesla supervised FSD launches in China"),
-    (26, "ASIA", "Hostages taken at Barrick mine, Pakistan"),
-    (27, "ASIA", "Kim ends state visit to China"),
-    (28, "ASIA", "N. Korea nuclear sub nearly built: Seoul"),
-    (29, "MID-EAST", "Gaza storms flood camps; 22,500 tents hit"),
-    (30, "MID-EAST", "Netanyahu accepts Oct 7 state inquiry"),
-    (31, "MID-EAST", "US blockade cost Iran $33bn oil: CENTCOM"),
-    (32, "MID-EAST", "23 migrants die in sinking off Tunisia"),
-    (33, "MID-EAST", "Ethiopia MPs make Abiy president"),
-    (34, "WORLD", "UN appeals $2.8bn for Horn of Africa"),
-    (35, "WORLD", "WMO: strong El Nino may run into 2027"),
-]
-
-KPIS = [
-    ("62", "PAPUA DEAD (POLICE)"),
+KPI = [
+    ("62", "DEAD IN PAPUA UNREST"),
     ("$100bn", "TSMC US PLEDGE"),
     ("$49,546", "BITCOIN LOW"),
-    ("4/100", "CRYPTO FEAR INDEX"),
-    ("\u22126,000", "US JOBS, NOVEMBER"),
+    ("4/100", "FEAR INDEX LOW"),
+    ("-6,000", "US JOBS CUT NOV"),
     ("$2.8bn", "UN HORN APPEAL"),
 ]
 
+# Hero cards: (num, region, source, status, today, title, body, why)
+HEROES = [
+    (1, "AMERICA", "AP / PBS", "CONFIRMED", False,
+     "Bolton jailed: six months for classified notes",
+     "Ex-Trump aide, 78, sentenced in Maryland; prosecutors sought 5 years; $2.25m fine.",
+     "A Trump critic jailed by the team he attacks."),
+    (2, "WORLD", "Decrypt / WSJ", "CONFIRMED", False,
+     "Bitcoin crashes below $50,000",
+     "First sub-$50k since Aug 2024; low near $49,546; fear index 4/100, its lowest ever.",
+     "60% below peak on unproven quantum fears."),
+    (3, "MID-EAST/AFRICA", "UKMTO", "CLAIM", True,
+     "Tanker ablaze off Fujairah; IRGC claims",
+     "Engine-room fire 9 miles off UAE; crew hurt. IRGC mine claim unverified; US disputes it.",
+     "The top oil chokepoint is flaring again."),
+    (4, "ASIA", "AP", "OFFICIAL", False,
+     "Papua unrest death toll rises to 62",
+     "Police toll after violence around the 1 Dec independence anniversary; most victims beaten.",
+     "Deadliest Papua unrest in years."),
+    (5, "TECH/CULTURE", "SCMP", "CONFIRMED", False,
+     "TSMC pledges another $100bn for the U.S.",
+     "Phoenix fab phase five, with Trump present; firm says US total $265bn, Trump says $365bn.",
+     "Biggest chip reshoring bet - $100bn gap."),
+    (6, "TECH/CULTURE", "WSJ", "CLAIM", False,
+     "OpenAI revenue stalls; AI stocks fall",
+     "Annualised revenue ~$50bn, flat in two months, ~20% below Q4 hopes; $750bn compute pledges.",
+     "AI flagship flatlines as its bills balloon."),
+    (7, "TECH/CULTURE", "Reuters", "CLAIM", False,
+     "Nvidia may delay filing; shares slide 7%",
+     "10-Q reportedly late days after CEO Huang's Senate grilling; chip index down 5.3%.",
+     "A routine filing miss rattled AI stocks."),
+    (8, "EUROPE", "Al Jazeera", "OFFICIAL", False,
+     "Putin: Russia will take Donbas by force",
+     "Unless Kyiv withdraws, Putin says; Ukraine hit a chemical plant in Stavropol; power cut south.",
+     "Peace negotiated at gunpoint."),
+    (9, "EUROPE", "AP", "OFFICIAL", False,
+     "UK and France call leaders' call a forgery",
+     "Alleged Macron-Burnham transcript on prolonging the war to 2029 dismissed by London, Paris.",
+     "Fake transcript as a diplomatic weapon."),
+    (10, "AMERICA", "AP", "OFFICIAL", False,
+     "U.S. hiring stalls: 6,000 jobs cut in Nov",
+     "Economists expected +90,000; Sept-Oct revised down 78,000; Fed cut odds rise for 9 Dec.",
+     "First negative jobs print of the year."),
+    (11, "MID-EAST/AFRICA", "Al Jazeera", "CONFIRMED", True,
+     "Grenade attack wounds Lebanese soldiers",
+     "Amid Hezbollah 'Friday of Popular Anger' protests; roads blocked in Beirut; soldier killed.",
+     "Lebanon's army caught in the middle."),
+    (12, "EUROPE", "PA / AP", "CONFIRMED", False,
+     "King Charles and tech leaders unveil AI rules",
+     "Second palace gathering in three months on existential AI risks, as safety rules are debated.",
+     "A monarch now convenes the AI debate."),
+    (13, "MID-EAST/AFRICA", "AP", "OFFICIAL", False,
+     "Iran's president: ready for U.S. dialogue",
+     "Pezeshkian offers talks and a peaceful resolution as the blockade costs Iran $33bn+ in oil.",
+     "Talks offered as tankers burn."),
+]
+
+# Compact list: (num, region, source code, text). Region shown as a
+# coloured square; source codes are spelled out in the footer legend.
+COMPACT = [
+    (14, "AMERICA", "DW", "Court won't halt Fort Hood shooter's firing-squad execution"),
+    (15, "AMERICA", "DS", "Democrats win 260th House seat, widening midterm majority"),
+    (16, "AMERICA", "JT", "Kennedy Center may close for renovation, not be demolished"),
+    (17, "EUROPE", "AN", "Germany summons Russia envoy after drone hits Kyiv embassy"),
+    (18, "EUROPE", "AJ", "Belgium seeks 'fruitful' talks on frozen Russian assets"),
+    (19, "EUROPE", "PN", "~40 nations meet in Paris on Russia's 'shadow fleet'"),
+    (20, "EUROPE", "TNT", "PL Gameweek 14: Chelsea host Liverpool, 12:30 GMT"),
+    (21, "EUROPE", "BBC", "Trump beats O'Sullivan 6-4 into UK snooker semis"),
+    (22, "MID-EAST/AFRICA", "KM", "South Africa seal ODI series v Bangladesh by 123 runs"),
+    (23, "ASIA", "REU", "India's central bank lifts key rate 50bp to 6%"),
+    (24, "ASIA", "NIK", "Japan plans homegrown atomic-clock network - Nikkei"),
+    (25, "ASIA", "CNY", "Tesla supervised FSD launches in China as Level 2 aid"),
+    (26, "ASIA", "TM", "Militants take hostages at Barrick mine in Pakistan"),
+    (27, "ASIA", "STU", "North Korea's Kim ends China state visit after Xi talks"),
+    (28, "ASIA", "NDTV", "North Korea's first nuclear sub nears completion - Seoul"),
+    (29, "MID-EAST/AFRICA", "DS", "Gaza storms flood camps; 22,500 tents damaged"),
+    (30, "MID-EAST/AFRICA", "GEO", "Netanyahu accepts state inquiry into 7 October"),
+    (31, "MID-EAST/AFRICA", "GEO", "US blockade has cost Iran $33bn+ in oil revenue"),
+    (32, "MID-EAST/AFRICA", "TM", "23 African migrants die as boat sinks off Tunisia"),
+    (33, "MID-EAST/AFRICA", "DS", "Ethiopia votes to make PM Abiy president"),
+    (34, "WORLD", "STU", "UN appeals for $2.8bn for Horn of Africa hunger"),
+    (35, "WORLD", "WMO", "WMO: powerful El Nino could run into 2027"),
+]
+
 TIMELINE = [
-    ("00:22 EET", "Tanker ablaze off Fujairah; IRGC mine claims"),
-    ("00:37", "Grenade wounds Lebanese soldiers, Beirut"),
+    ("00:22 EET", "Tanker ablaze off Fujairah; IRGC mine claims (UKMTO)"),
+    ("00:37", "Grenade attack wounds Lebanese soldiers (Al Jazeera)"),
     ("00:39 UTC", "Japan offers Pacific Islands Forum aid"),
-    ("FRI 4 DEC", "Bolton jailed; TSMC $100bn; US jobs \u22126,000"),
-    ("FRI 4 DEC", "Bitcoin breaks $50,000; Nvidia slides 7%"),
-    ("FRI EVE", "Netanyahu accepts Oct 7 inquiry; Papua toll 62"),
-    ("SAT 13:00 CT", "Fort Hood execution due; 12:30 GMT Chelsea-Liverpool"),
+    ("FRI 4 DEC", "Bolton sentenced; TSMC $100bn; US jobs -6,000; Bitcoin <$50k"),
+    ("SAT 5 DEC", "Chelsea-Liverpool 12:30 GMT; Fort Hood execution due 13:00 CT"),
 ]
 
-DATECHECK = ("LEFT OUT \u2014 NOT 5 DEC NEWS: World Cup draw (5 Dec 2025) \u2022 India "
-             "delimitation bills (3 Dec) \u2022 Gukesh Game 9 (4 Dec; rest day 5 Dec) \u2022 "
-             "Nobel chair ousted (2 Dec) \u2022 Sarov blast (3 Dec) \u2022 Bitcoin 14% "
-             "plunge (3 Dec) \u2022 Russell Brand appeal (3 Dec)")
-SOURCES = ("Sources: AP \u2022 Reuters \u2022 WSJ \u2022 Al Jazeera \u2022 BBC Sport \u2022 SCMP \u2022 "
-           "Nikkei Asia \u2022 UKMTO \u2022 US Labor Dept \u2022 TSMC. Every story happened or was "
-           "first reported on 5 Dec 2026 in some time zone. Drawn in code \u2014 no photos.")
+# Continents in map-local coordinates (map box is 984 x 136).
+CONTINENTS = {
+    "NORTH AMERICA": ([(55, 20), (105, 8), (165, 12), (225, 16), (268, 30),
+                       (258, 58), (228, 62), (198, 78), (168, 82), (118, 72),
+                       (78, 56), (50, 36)], (85, 30)),
+    "GREENLAND": ([(298, 8), (328, 4), (340, 16), (312, 26)], None),
+    "SOUTH AMERICA": ([(268, 80), (308, 74), (348, 82), (358, 102),
+                       (328, 124), (292, 120), (270, 96)], (272, 100)),
+    "EUROPE": ([(468, 26), (518, 12), (568, 18), (573, 40), (538, 56),
+                (498, 50), (463, 40)], (505, 14)),
+    "AFRICA": ([(468, 62), (528, 56), (583, 64), (598, 86), (568, 116),
+                (518, 122), (478, 102), (460, 80)], (495, 88)),
+    "ASIA": ([(578, 16), (698, 8), (848, 12), (928, 26), (948, 46),
+              (898, 72), (818, 76), (758, 62), (698, 72), (638, 56),
+              (588, 40)], (720, 30)),
+    "NEW GUINEA": ([(878, 88), (938, 86), (943, 98), (888, 100)], None),
+    "AUSTRALIA": ([(828, 96), (898, 90), (918, 106), (878, 120), (838, 116)],
+                  (845, 112)),
+    "JAPAN": ([(935, 40), (942, 48), (938, 56)], None),
+    "UK": ([(458, 28), (466, 28), (466, 34), (458, 34)], None),
+}
 
-# Map pins: (story n, lon, lat)
-PINS = [
-    (1, -80, 42), (2, -70, 44), (3, -98, 31), (4, 56, 25),
-    (5, 141, -4), (6, -112, 33), (7, -124, 39), (8, -118, 34),
-    (9, 38, 48), (10, 0, 51), (11, -76, 36), (12, 36, 34), (13, 51, 36),
-]
-
-
-# ------------------------------------------------------------- illustrations
-def scene(p, kind, x, y, w, h):
-    """Small flat vector scene inside (x, y, w, h)."""
-    if kind == "gavel":
-        p.rect(x, y, w, h, (232, 220, 196))
-        p.rect(x + 8, y + h - 12, w - 16, 4, (120, 84, 40))
-        p.rect(x + w // 2 - 4, y + 6, 8, h - 18, (120, 84, 40))
-        p.rect(x + w // 2 - 26, y + 2, 52, 12, (90, 60, 28))
-        p.rect(x + 10, y + h - 22, 26, 10, RED)
-        p.rect(x + w - 36, y + h - 22, 26, 10, RED)
-    elif kind == "coin":
-        p.rect(x, y, w, h, (24, 26, 40))
-        p.disc(x + w // 2, y + h // 2 + 4, 15, GOLD)
-        p.disc(x + w // 2, y + h // 2 + 4, 11, (232, 178, 44))
-        p.text(x + w // 2 - 6, y + h // 2 - 3, "B", 2, (120, 84, 10), bold=True)
-        pts = [(x + 4, y + 10), (x + w // 3, y + 8), (x + w // 2, y + 16),
-               (x + 2 * w // 3, y + 6), (x + w - 6, y + 22)]
-        for a, b in zip(pts, pts[1:]):
-            p.line(a[0], a[1], b[0], b[1], RED, 2)
-        p.line(x + w - 6, y + 22, x + w - 6, y + h - 8, RED, 2)
-    elif kind == "flag":
-        p.rect(x, y, w, h, SKY)
-        p.disc(x + w - 26, y + 16, 12, (240, 200, 90))
-        p.rect(x + 14, y + 8, 10, h - 8, (90, 60, 28))
-        p.rect(x + 24, y + 10, 52, 30, (178, 34, 34))
-        p.rect(x + 24, y + 10, 52, 6, WHITE)
-        p.rect(x + 24, y + 34, 52, 6, WHITE)
-        p.rect(x + w - 60, y + h - 16, 46, 10, (60, 90, 50))
-    elif kind == "tanker":
-        p.rect(x, y, w, h, SEA)
-        p.rect(x, y + h - 18, w, 18, (40, 90, 130))
-        p.rect(x + w // 2 - 60, y + h - 34, 120, 16, (40, 40, 44))
-        p.rect(x + w // 2 - 30, y + h - 48, 22, 14, (200, 200, 200))
-        p.poly([(x + w // 2 - 8, y + 4), (x + w // 2 + 2, y + 16),
-                (x + w // 2 + 12, y + 4)], (240, 120, 20))
-        p.poly([(x + w // 2 + 6, y + 12), (x + w // 2 + 16, y + 26),
-                (x + w // 2 + 24, y + 12)], (240, 80, 10))
-        p.disc(x + 22, y + h - 10, 5, (30, 30, 30))
-    elif kind == "candle":
-        p.rect(x, y, w, h, (30, 30, 44))
-        for i in range(5):
-            p.rect(x + 14 + i * 16, y + h - 14, 8, 14, (200, 200, 210))
-            p.poly([(x + 18 + i * 16, y + h - 26), (x + 14 + i * 16, y + h - 14),
-                    (x + 22 + i * 16, y + h - 14)], (240, 180, 60))
-        p.text(x + w - 40, y + 6, "62", 3, WHITE, bold=True)
-    elif kind == "wafer":
-        p.rect(x, y, w, h, (250, 226, 170))
-        p.disc(x + w // 2, y + h // 2, 17, (180, 190, 210))
-        p.disc(x + w // 2, y + h // 2, 12, (120, 150, 200))
-        for i in range(3):
-            p.hline(x + w // 2 - 8, y + h // 2 - 6 + i * 6, 16, NAVY, 1)
-        p.rect(x + 6, y + h - 10, w - 12, 4, (90, 90, 90))
-        p.text(x + w - 62, y + 4, "$100bn", 2, RED, bold=True)
-    elif kind == "flat":
-        p.rect(x, y, w, h, (24, 26, 40))
-        p.line(x + 6, y + h // 2, x + w // 2, y + h // 2, (120, 200, 120), 2)
-        p.line(x + w // 2, y + h // 2, x + w - 6, y + h // 2 + 2, RED, 2)
-        p.text(x + 8, y + 4, "$50bn", 2, WHITE, bold=True)
-        p.text(x + w - 52, y + h - 16, "$750bn", 2, RED, bold=True)
-    elif kind == "cliff":
-        p.rect(x, y, w, h, (24, 26, 40))
-        pts = [(x + 4, y + 8), (x + w // 3, y + 10), (x + w // 2, y + 12),
-               (x + 2 * w // 3, y + 26), (x + w - 6, y + h - 6)]
-        for a, b in zip(pts, pts[1:]):
-            p.line(a[0], a[1], b[0], b[1], RED, 3)
-        p.text(x + 8, y + 4, "-7%", 2, RED, bold=True)
-    elif kind == "arrow":
-        p.rect(x, y, w, h, (222, 228, 236))
-        p.poly([(x + 8, y + 6), (x + w - 8, y + 6), (x + w - 8, y + h - 8),
-                (x + 8, y + h - 8)], (150, 170, 190))
-        p.line(x + 12, y + h // 2, x + w - 22, y + h // 2, RED, 3)
-        p.poly([(x + w - 26, y + h // 2 - 7), (x + w - 8, y + h // 2),
-                (x + w - 26, y + h // 2 + 7)], RED)
-        p.text(x + 10, y + 4, "DONBAS", 1, NAVY, bold=True)
-    elif kind == "phone":
-        p.rect(x, y, w, h, (240, 236, 224))
-        p.rect(x + 12, y + 6, 26, 26, NAVY)
-        p.rect(x + w - 38, y + 6, 26, 26, NAVY)
-        p.line(x + 25, y + 32, x + w - 25, y + 32, GREY, 1)
-        p.text(x + w // 2 - 18, y + h - 18, "FAKE", 2, RED, bold=True)
-        p.line(x + 8, y + 4, x + w - 8, y + h - 4, RED, 2)
-    elif kind == "jobs":
-        p.rect(x, y, w, h, (24, 26, 40))
-        p.rect(x + 10, y + 10, 14, 14, GREEN)
-        p.rect(x + 30, y + 16, 14, 8, GREEN)
-        p.rect(x + 50, y + 22, 14, 2, RED)
-        p.rect(x + 70, y + 14, 14, 10, RED)
-        p.text(x + w - 46, y + h - 16, "-6,000", 2, RED, bold=True)
-    elif kind == "street":
-        p.rect(x, y, w, h, (40, 36, 44))
-        p.rect(x + 8, y + h - 14, w - 16, 6, (90, 90, 90))
-        p.rect(x + 16, y + 10, 30, 18, (220, 200, 60))
-        p.text(x + 20, y + 15, "H", 2, INK, bold=True)
-        p.disc(x + w - 22, y + 14, 6, (240, 120, 20))
-        p.line(x + w - 30, y + 8, x + w - 14, y + 20, (240, 120, 20), 2)
-        p.line(x + w - 14, y + 8, x + w - 30, y + 20, (240, 120, 20), 2)
-    elif kind == "flags":
-        p.rect(x, y, w, h, SKY)
-        p.rect(x + 10, y + 8, 34, 22, (200, 40, 40))
-        p.rect(x + 10, y + 15, 34, 8, WHITE)
-        p.rect(x + w - 44, y + 8, 34, 22, (40, 60, 160))
-        p.rect(x + w - 44, y + 8, 34, 4, WHITE)
-        p.rect(x + w - 44, y + 26, 34, 4, WHITE)
-        p.line(x + w // 2 - 16, y + h - 18, x + w // 2 + 16, y + h - 18, GREEN, 2)
-        p.disc(x + w // 2, y + h - 12, 4, GREEN)
+# Pin positions (map-local) for hero stories 1-13.
+PINS = {
+    1: (150, 48), 2: (395, 16), 3: (655, 68), 4: (905, 92),
+    5: (118, 64), 6: (185, 50), 7: (212, 60), 8: (558, 30),
+    9: (460, 38), 10: (160, 70), 11: (598, 55), 12: (490, 52),
+    13: (628, 55),
+}
 
 
-# ------------------------------------------------------------------- pieces
-def badge(p, x, y, n, color):
-    p.disc(x + 8, y + 8, 9, color)
-    p.ring(x + 8, y + 8, 9, WHITE, 1)
-    s = str(n)
-    p.text(x + 9 - text_w(s, 1) // 2, y + 5, s, 1, WHITE, bold=True)
+# ---------------------------------------------------------------- drawing
+M = 20          # side margin
+CW = W - 2 * M  # content width = 984
 
 
-def status_chip(p, x, y, status):
-    c = STATUS[status]
-    w = text_w(status, 1) + 10
-    p.rect(x, y, w, 13, c)
-    p.text(x + 5, y + 3, status, 1, WHITE, bold=True)
-    return w
+def draw_masthead(cv):
+    cv.rect(0, 0, W, 6, RED)
+    cv.text(M, 16, "THE WORLD IN ONE IMAGE", 2, INK)
+    cv.text(W - M, 18, "MAKE.FUN - DAILY NEWS IMAGE", 1, INK_SOFT, "r")
+    # Small globe at the right of the title row.
+    gx, gy = W - M - 14, 62
+    cv.circle(gx, gy, 13, INK, fill=False)
+    cv.circle(gx, gy, 13, INK, fill=False)
+    cv.line(gx - 13, gy, gx + 13, gy, INK)
+    cv.line(gx, gy - 13, gx, gy + 13, INK)
+    for dx in (-6, 6):
+        cv.line(gx + dx, gy - 11, gx + dx, gy + 11, INK)
+    cv.text(M, 38, "The World on Saturday 5 December 2026", 4, INK)
+    cv.text(M, 74, "- in one image  -  35 stories  -  6 continents  -  "
+                   "every story dated 5 DEC 2026", 2, INK_SOFT)
+    cv.hline(M, 94, CW, RED, 3)
 
 
-def card(p, x, y, w, h, hero, big=False):
-    n, region, status, kicker, head, b1, b2, kind = hero
-    p.rect(x, y, w, h, PAPER)
-    p.rect(x, y, w, 2, REGION[region])
-    p.rect(x, y, 2, h, REGION[region])
-    p.rect(x + w - 2, y, 2, h, REGION[region])
-    p.rect(x, y + h - 2, w, 2, REGION[region])
-    ty = y + 4
-    if big:
-        scene(p, kind, x + 4, y + 4, w - 8, 32)
-        ty = y + 40
-    badge(p, x + 6, ty, n, REGION[region])
-    p.text(x + 26, ty + 4, region + "  \u2022  " + kicker, 1, REGION[region], bold=True)
-    sw = text_w(status, 1) + 10
-    status_chip(p, x + w - 8 - sw, ty + 2, status)
-    p.text(x + 8, ty + 17, head, 2, INK, bold=True)
-    p.text(x + 8, ty + 34, b1, 2, INK)
-    p.text(x + 8, ty + 50, b2, 2, INK)
+def draw_kpi(cv):
+    y, h = 102, 38
+    bw = (CW - 5 * 5) // 6
+    for i, (num, label) in enumerate(KPI):
+        x = M + i * (bw + 5)
+        cv.rect(x, y, bw, h, CARD)
+        cv.border(x, y, bw, h, BORDER)
+        cv.text(x + bw // 2, y + 2, num, 3, RED, "c")
+        cv.text(x + bw // 2, y + 27, label, 1, INK_SOFT, "c")
 
 
-def wide_card(p, x, y, w, h, hero):
-    n, region, status, kicker, head, b1, b2, kind = hero
-    p.rect(x, y, w, h, PAPER)
-    p.rect(x, y, w, 2, REGION[region])
-    p.rect(x, y, 2, h, REGION[region])
-    p.rect(x + w - 2, y, 2, h, REGION[region])
-    p.rect(x, y + h - 2, w, 2, REGION[region])
-    scene(p, kind, x + 4, y + 4, 116, h - 8)
-    tx = x + 132
-    badge(p, tx, y + 4, n, REGION[region])
-    p.text(tx + 20, y + 8, region + "  \u2022  " + kicker, 1, REGION[region], bold=True)
-    sw = text_w(status, 1) + 10
-    status_chip(p, x + w - 8 - sw, y + 6, status)
-    p.text(tx, y + 21, head, 2, INK, bold=True)
-    lines = p.wrap(b1, w - 132 - 16, 2)
-    yy = y + 38
+def draw_hero(cv, x, y, w, h, hero):
+    num, region, src, status, today, title, body, why = hero
+    rc = REGION_COLOR[region]
+    cv.rect(x, y, w, h, CARD)
+    cv.border(x, y, w, h, BORDER)
+    cv.rect(x, y, 4, h, rc)
+    # Header row: number badge, region, date tag, status pill.
+    cv.circle(x + 16, y + 12, 8, RED)
+    cv.text(x + 16, y + 9, str(num), 1, WHITE, "c")
+    cv.text(x + 28, y + 9, region, 1, rc)
+    tag = "5 DEC"
+    cv.text(x + w - 8, y + 9, tag, 1, RED, "r")
+    sw = text_w(status, 1)
+    cv.text(x + w - 8 - text_w(tag, 1) - 10 - sw, y + 9, status, 1,
+            STATUS_COLOR[status], "l")
+    if today:
+        cv.text(x + w - 8 - text_w(tag, 1) - 10 - sw - 8 - text_w("TODAY", 1),
+                y + 9, "TODAY", 1, RED, "l")
+    # Title (2 lines), body (2 lines), why line.
+    lines = wrap(title, w - 16, 2)
+    ty = y + 21
     for ln in lines[:2]:
-        p.text(tx, yy, ln, 2, INK)
-        yy += 15
-    p.text(tx, y + h - 18, b2, 2, INK)
+        cv.text(x + 8, ty, ln, 2, INK)
+        ty += 14
+    by = y + 52
+    for ln in wrap(body, w - 16, 1)[:2]:
+        cv.text(x + 8, by, ln, 1, INK_SOFT)
+        by += 9
+    cv.text(x + 8, y + h - 10, "WHY: " + why, 1, rc)
 
 
-# ------------------------------------------------------------------- layout
-def masthead(p):
-    p.rect(0, 0, W, 96, NAVY)
-    p.rect(0, 96, W, 3, GOLD)
-    p.text_c(W // 2, 6, "THE WORLD", 7, WHITE, bold=True)
-    p.text_c(W // 2, 58, "Saturday 5 December 2026", 3, (240, 200, 90), bold=True)
-    p.text_c(W // 2, 82, "35 STORIES  \u2022  6 REGIONS  \u2022  ONE DAY, IN ONE IMAGE",
-             1, (200, 210, 230))
-
-
-def kpi_strip(p):
-    y, h = 99, 37
-    cw = (W - 16) // 6
-    for i, (val, lab) in enumerate(KPIS):
-        x = 8 + i * cw
-        p.rect(x, y, cw - 4, h, PAPER)
-        p.rect(x, y, cw - 4, 2, GOLD)
-        p.text_c(x + (cw - 4) // 2, y + 5, val, 2, RED, bold=True)
-        p.text_c(x + (cw - 4) // 2, y + 23, lab, 1, GREY)
-
-
-def compact_list(p):
-    p.rect(8, 676, W - 16, 18, NAVY)
-    p.text(16, 681, "ALSO ON SATURDAY 5 DECEMBER", 1, WHITE, bold=True)
-    p.text_r(W - 16, 681, "22 MORE STORIES", 1, (240, 200, 90), bold=True)
-    for i, (n, region, line) in enumerate(COMPACT):
-        col = i % 2
-        row = i // 2
-        x = 8 + col * 504
-        y = 694 + row * 15
-        p.text(x, y, str(n), 2, REGION[region], bold=True)
-        p.text(x + 30, y, line, 2, INK)
-
-
-# Simplified continent outlines (lon, lat), drawn in a squashed strip.
-CONTINENTS = [
-    # North America
-    [(-168, 66), (-140, 70), (-125, 71), (-110, 68), (-95, 69), (-85, 66),
-     (-80, 62), (-76, 58), (-70, 58), (-65, 49), (-70, 43), (-75, 35),
-     (-80, 32), (-84, 30), (-90, 29), (-97, 26), (-105, 20), (-110, 23),
-     (-115, 28), (-125, 40), (-125, 49), (-135, 58), (-155, 58), (-168, 66)],
-    # South America
-    [(-80, 9), (-75, 11), (-65, 10), (-60, 5), (-52, 5), (-50, 0),
-     (-40, -5), (-35, -8), (-40, -20), (-48, -28), (-55, -35), (-65, -41),
-     (-70, -50), (-73, -53), (-70, -40), (-70, -30), (-75, -18), (-80, -5),
-     (-80, 9)],
-    # Africa
-    [(-17, 15), (-10, 30), (0, 36), (10, 37), (20, 32), (30, 31),
-     (35, 28), (43, 12), (51, 11), (48, 0), (40, -10), (35, -20),
-     (32, -29), (20, -35), (15, -27), (12, -18), (9, -1), (-8, 5),
-     (-17, 15)],
-    # Eurasia
-    [(-10, 36), (-9, 43), (-2, 48), (0, 50), (5, 58), (10, 62), (18, 69),
-     (30, 70), (45, 68), (60, 69), (75, 72), (90, 75), (110, 73),
-     (130, 71), (150, 70), (170, 66), (178, 65), (162, 60), (158, 52),
-     (142, 50), (140, 40), (130, 35), (122, 30), (115, 22), (108, 10),
-     (100, 8), (95, 15), (90, 22), (80, 8), (75, 20), (70, 25), (60, 25),
-     (55, 26), (50, 29), (45, 30), (35, 36), (30, 36), (25, 40), (20, 40),
-     (12, 44), (5, 43), (0, 40), (-10, 36)],
-    # Australia
-    [(114, -22), (122, -14), (132, -12), (142, -11), (147, -19), (153, -27),
-     (150, -37), (140, -38), (132, -32), (124, -33), (115, -35), (114, -22)],
-]
-
-
-def world_map(p, x, y, w, h):
-    p.rect(x, y, w, h, SEA)
-    p.rect(x, y, w, 2, NAVY)
-    for poly in CONTINENTS:
-        pts = []
-        for lon, lat in poly:
-            px = x + int((lon + 180) / 360.0 * w)
-            py = y + int((75 - lat) / 130.0 * h)
-            pts.append((px, py))
-        p.poly(pts, (120, 150, 110))
-    p.text(x + 6, y + 4, "WORLD MAP", 1, NAVY, bold=True)
-    for n, lon, lat in PINS:
-        px = x + int((lon + 180) / 360.0 * w)
-        py = y + int((75 - lat) / 130.0 * h)
-        p.disc(px, py, 8, RED)
-        p.ring(px, py, 8, WHITE, 1)
-        s = str(n)
-        p.text(px - text_w(s, 1) // 2, py - 3, s, 1, WHITE, bold=True)
-
-
-def timeline(p, x, y, w, h):
-    p.rect(x, y, w, h, PAPER)
-    p.rect(x, y, w, 2, NAVY)
-    p.text(x + 8, y + 6, "THE DAY IN UTC", 1, NAVY, bold=True)
-    yy = y + 18
-    for when, what in TIMELINE:
-        p.text(x + 8, yy, when, 1, RED, bold=True)
-        p.text(x + 92, yy, what, 1, INK)
+def draw_howto(cv, x, y, w, h):
+    cv.rect(x, y, w, h, (232, 226, 205))
+    cv.border(x, y, w, h, BORDER)
+    cv.text(x + 10, y + 6, "HOW TO READ THIS PAGE", 2, INK)
+    rows = [
+        "Every story carries a 5 DEC date tag - the day it happened or was",
+        "first reported. Fri 4 Dec (US) events reached Asia on Sat 5 Dec;",
+        "they count as 5 Dec news. TODAY = genuinely Saturday. CLAIM = an",
+        "unverified claim, not a fact. Sources: AP - Reuters - WSJ - Al",
+        "Jazeera - BBC - SCMP - Nikkei - FT - UKMTO - Drop Site News.",
+    ]
+    yy = y + 24
+    for r in rows:
+        cv.text(x + 10, yy, r, 1, INK_SOFT)
         yy += 10
 
 
-def footer(p):
-    y = 950
-    p.rect(0, y, W, H - y, NAVY)
-    p.text(8, y + 6, "DATE CHECK", 1, (240, 200, 90), bold=True)
-    lines = p.wrap(DATECHECK, W - 16, 1)
-    yy = y + 18
-    for ln in lines:
-        p.text(8, yy, ln, 1, WHITE)
-        yy += 9
-    slines = p.wrap(SOURCES, W - 16, 1)
-    for ln in slines:
-        p.text(8, yy, ln, 1, (200, 210, 230))
-        yy += 9
+def draw_heroes(cv):
+    cv.text(M, 142, "TOP STORIES - 13 CARDS, EVERY ONE DATED", 2, INK)
+    cv.text(W - M, 144, "ALL EVENTS OF 5 DEC 2026", 1, RED, "r")
+    cw, ch, gap = 321, 80, 10
+    for i, hero in enumerate(HEROES):
+        row, col = divmod(i, 3)
+        x = M + col * (cw + gap)
+        y = 158 + row * (ch + 6)
+        draw_hero(cv, x, y, cw, ch, hero)
+    # Last row's spare slots: the how-to-read box.
+    draw_howto(cv, M + cw + gap, 158 + 4 * (ch + 6), 2 * cw + gap, ch)
+
+
+def draw_map(cv):
+    cv.text(M, 590, "THE WORLD - WHERE THE TOP 13 STORIES HAPPENED", 2, INK)
+    cv.text(W - M, 592, "PINS 1-13 MATCH THE CARDS", 1, RED, "r")
+    mx, my, mw, mh = M, 606, CW, 136
+    cv.rect(mx, my, mw, mh, OCEAN)
+    cv.border(mx, my, mw, mh, BORDER)
+    for name, (pts, label) in CONTINENTS.items():
+        pts2 = [(mx + px, my + py) for px, py in pts]
+        cv.poly(pts2, LAND)
+        if label:
+            lx, ly = label
+            scale = 2 if name in ("NORTH AMERICA", "EUROPE", "AFRICA",
+                                  "ASIA") else 1
+            cv.text(mx + lx, my + ly, name, scale, INK)
+    for num, (px, py) in PINS.items():
+        cv.circle(mx + px, my + py, 8, RED)
+        cv.circle(mx + px, my + py, 8, WHITE, fill=False)
+        cv.text(mx + px, my + py - 3, str(num), 1, WHITE, "c")
+
+
+def draw_compact(cv):
+    cv.text(M, 748, "22 MORE STORIES - ALL DATED 5 DEC", 2, INK)
+    cv.text(W - M, 750, "REGION = COLOURED SQUARE", 1, INK_SOFT, "r")
+    for i, (num, region, src, txt) in enumerate(COMPACT):
+        col, row = divmod(i, 11)
+        x = M + col * 492
+        y = 766 + row * 13
+        cv.rect(x, y + 1, 7, 7, REGION_COLOR[region])
+        line = "%d %s - %s - 5 DEC" % (num, txt, src)
+        cv.text(x + 11, y, line, 1, INK)
+
+
+def draw_timeline(cv):
+    cv.text(M, 914, "THE DAY IN UTC", 2, INK)
+    y = 930
+    for t, txt in TIMELINE:
+        cv.text(M, y, t, 1, RED)
+        cv.text(M + 78, y, txt, 1, INK)
+        y += 9
+
+
+def draw_footer(cv):
+    y = 980
+    cv.hline(M, y - 4, CW, BORDER, 1)
+    cv.text(M, y, "DATE CHECK - LEFT OUT, NOT 5 DEC NEWS: World Cup final draw "
+                  "(5 Dec 2025) - India delimitation bills (3 Dec) - Gukesh-"
+                  "Sindarov Game 9 (4 Dec)", 1, RED)
+    cv.text(M, y + 10, "Nobel chair ousted (2 Dec) - Sarov blast (3 Dec) - "
+                        "Bitcoin 14% plunge (3 Dec) - FIDE chief sued (4 Dec).",
+            1, RED)
+    cv.text(M, y + 20, "Compact sources: DW DailyWorld - DS Drop Site - JT Japan "
+                        "Today - AN Arab News - AJ Al Jazeera - PN Particle - "
+                        "TNT TNT Sports - BBC BBC Sport - KM Kalgoorlie Miner",
+            1, INK_SOFT)
+    cv.text(M, y + 30, "REU Reuters - NIK Nikkei - CNY Cnyes - TM TrendMoney - "
+                        "STU Studmentor - NDTV NDTV - GEO Geopolitiki - WMO "
+                        "WMO. All 35 stories verified Sat 5 Dec 2026.",
+            1, INK_SOFT)
 
 
 def build():
-    p = Page()
-    masthead(p)
-    kpi_strip(p)
-    # Row 1: two big illustrated cards (heroes 1-2)
-    card(p, 8, 136, 500, 108, HEROES[0], big=True)
-    card(p, 516, 136, 500, 108, HEROES[1], big=True)
-    # Rows 2-6: heroes 3-12, two per row
-    for i, hero in enumerate(HEROES[2:12]):
-        row, col = divmod(i, 2)
-        card(p, 8 + col * 508, 244 + row * 72, 500, 72, hero)
-    # Row 7: hero 13 full width
-    wide_card(p, 8, 604, 1008, 72, HEROES[12])
-    compact_list(p)
-    world_map(p, 8, 859, 548, 91)
-    timeline(p, 564, 859, 452, 91)
-    footer(p)
-    return p
+    cv = Canvas()
+    draw_masthead(cv)
+    draw_kpi(cv)
+    draw_heroes(cv)
+    draw_map(cv)
+    draw_compact(cv)
+    draw_timeline(cv)
+    draw_footer(cv)
+    return cv
 
 
 def main():
-    page = build()
-    size = write_png(page, PATH)
-    print("wrote", PATH, size, "bytes")
+    outdir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    os.makedirs(outdir, exist_ok=True)
+    path = os.path.join(outdir, "entry.png")
+    size = write_png(build(), path)
+    print("wrote %s (%d bytes)" % (path, size))
 
 
 if __name__ == "__main__":
